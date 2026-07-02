@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Pattern Generator</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="app">
+  <aside class="panel">
+    <button class="panel-header" id="toggleControls" type="button">
+      <span class="chevron">&#x25BE;</span> CONTROLS
+    </button>
+
+    <div class="panel-body" id="panelBody">
+      <button class="btn btn-block" id="newSeedBtn" type="button">New Seed <kbd>G</kbd></button>
+
+      <div class="row-split">
+        <button class="btn" id="prevBtn" type="button">&larr; Prev</button>
+        <button class="btn" id="nextBtn" type="button">Next &rarr;</button>
+      </div>
+
+      <div class="field">
+        <label for="seedInput">Seed</label>
+        <input type="number" id="seedInput" step="1" />
+      </div>
+
+      <div class="field">
+        <label for="columns">Columns <span class="val" id="columnsVal"></span></label>
+        <input type="range" id="columns" min="2" max="16" step="1" />
+      </div>
+
+      <div class="field">
+        <label for="ratio">Ratio <span class="val" id="ratioVal"></span></label>
+        <input type="range" id="ratio" min="1" max="6" step="0.1" />
+      </div>
+
+      <div class="field">
+        <label for="bands">Bands <span class="val" id="bandsVal"></span></label>
+        <input type="range" id="bands" min="2" max="40" step="1" />
+      </div>
+
+      <div class="field">
+        <label for="offset">Offset <span class="val" id="offsetVal"></span></label>
+        <input type="range" id="offset" min="0" max="20" step="1" />
+      </div>
+
+      <div class="field">
+        <label for="palette">Palette</label>
+        <select id="palette">
+          <option value="color">color</option>
+          <option value="warm">warm</option>
+          <option value="cool">cool</option>
+          <option value="mono">mono</option>
+          <option value="pastel">pastel</option>
+        </select>
+      </div>
+
+      <hr />
+
+      <div class="field">
+        <label for="margin">Margin <span class="val" id="marginVal"></span></label>
+        <input type="range" id="margin" min="0" max="0.3" step="0.01" />
+      </div>
+
+      <div class="field">
+        <label for="loopLength">Loop length (s)</label>
+        <input type="number" id="loopLength" min="1" max="60" step="1" />
+      </div>
+
+      <div class="field">
+        <label for="aspect">Aspect Ratio</label>
+        <select id="aspect">
+          <option value="1:1">Square</option>
+          <option value="4:5">Instagram</option>
+          <option value="9:16">Story</option>
+          <option value="16:9">Widescreen</option>
+          <option value="3:2">Landscape</option>
+        </select>
+      </div>
+
+      <div class="field field-row">
+        <label for="animate">Animate</label>
+        <input type="checkbox" id="animate" />
+      </div>
+
+      <button class="btn btn-block" id="exportBtn" type="button">Export <kbd>E</kbd></button>
+      <button class="btn btn-block" id="recordBtn" type="button">Record <kbd>L</kbd></button>
+    </div>
+  </aside>
+
+  <main class="stage">
+    <div class="canvas-wrap" id="canvasWrap"></div>
+  </main>
+</div>
+
+<canvas id="captureCanvas" style="display:none;"></canvas>
+
+<script src="app.js"></script>
+</body>
+</html>
