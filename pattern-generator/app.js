@@ -1,23 +1,26 @@
 // ---------------------------------------------------------------------------
 // Pattern Generator
 //
-// Generates a deterministic, seedable, banded SVG pattern from a handful of
+// Generates a deterministic, seedable SVG pattern from a handful of
 // parameters (columns / ratio / bands / offset / palette / margin / aspect).
-// Every column is sliced into `bands` vertical segments; each segment rolls
-// its own tiny RNG (derived from seed + column + segment + offset) to decide
-// whether it draws a stack of blocks, a set of bars, a solid line, or stays
-// empty. That per-segment independence plus the `offset` phase shift between
-// neighbouring columns is what produces the interlocking, syncopated look.
+// The seed first picks one of several composition "modes" (horizontal
+// stripes, vertical stripes, plaid, a woven checker, a solid ground with
+// pinstripes, or a windowpane grid) -- each a distinct textile archetype --
+// then fills in that mode's structure. A final universal layer scatters a
+// handful of small "flaw" flecks over the top, the way a real woven or
+// printed textile carries little irregularities regardless of its weave.
 // ---------------------------------------------------------------------------
 
 const BASE_SIZE = 1080; // px, long edge of the generated artwork
 
+const MODES = ["stripesH", "stripesV", "plaid", "weave", "ground", "grid"];
+
 const PALETTES = {
-  color: { bg: "#ece4d2", colors: ["#df7f2e", "#eab13c", "#c7b8e8", "#6a5fd6", "#4a6b3a"] },
-  warm: { bg: "#f3e6d8", colors: ["#df7f2e", "#eab13c", "#c94f3d", "#f2c14e", "#8a3b2b"] },
-  cool: { bg: "#e4e9ef", colors: ["#3c6b8f", "#5a4dcf", "#3c6b40", "#7fb0c9", "#2e4d6b"] },
-  mono: { bg: "#eceae4", colors: ["#2b2b2b", "#5c5c5c", "#8c8c8c", "#b8b8b8", "#3f3f3f"] },
-  pastel: { bg: "#f7eee6", colors: ["#f6b8a2", "#f7dd7a", "#c9b6e4", "#a8d8c9", "#f2a6c1"] },
+  color: { bg: "#ece4d2", colors: ["#df7f2e", "#eab13c", "#c7b8e8", "#6a5fd6", "#4a6b3a"], accents: ["#3a5fa0", "#8f8a7a", "#1e1c1a"] },
+  warm: { bg: "#f3e6d8", colors: ["#df7f2e", "#eab13c", "#c94f3d", "#f2c14e", "#8a3b2b"], accents: ["#2e4d6b", "#8f8a7a", "#1e1c1a"] },
+  cool: { bg: "#e4e9ef", colors: ["#3c6b8f", "#5a4dcf", "#3c6b40", "#7fb0c9", "#2e4d6b"], accents: ["#c94f3d", "#8f8a7a", "#1e1c1a"] },
+  mono: { bg: "#eceae4", colors: ["#2b2b2b", "#5c5c5c", "#8c8c8c", "#b8b8b8", "#3f3f3f"], accents: ["#3a5fa0", "#8f8a7a", "#0f0f0f"] },
+  pastel: { bg: "#f7eee6", colors: ["#f6b8a2", "#f7dd7a", "#c9b6e4", "#a8d8c9", "#f2a6c1"], accents: ["#5a4dcf", "#8f8a7a", "#2b2b2b"] },
 };
 
 const ASPECTS = {
@@ -75,22 +78,135 @@ const state = {
 const seedHistory = [state.seed];
 let seedHistoryIndex = 0;
 
-// -- pattern generation ---------------------------------------------------
+// -- shared helpers -----------------------------------------------------
+
+function rect(x, y, w, h, fill) {
+  return `<rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${Math.max(0, w).toFixed(2)}" height="${Math.max(0, h).toFixed(2)}" fill="${fill}"/>`;
+}
+
+// Splits 1.0 into `n` jittered fractions. `variability` controls how uneven
+// the split is: near 0 gives near-equal strips, higher values give the
+// irregular width rhythm seen in woven/printed stripe fields.
+function jitteredSplit(rng, n, variability) {
+  const weights = [];
+  for (let i = 0; i < n; i++) weights.push(0.4 + rng() * variability);
+  const total = weights.reduce((a, b) => a + b, 0);
+  return weights.map((w) => w / total);
+}
+
+function pickColor(rng, pool) {
+  return pool[Math.floor(rng() * pool.length)];
+}
+
+// -- mode: stripesH -- horizontal weft-stripe field ------------------------
+
+function buildStripesH(s) {
+  const { seed, bands, ratio, palette } = s;
+  const { bg, colors } = PALETTES[palette];
+  const rng = rngFor(seed, 1001);
+  const variability = clamp(3.2 - ratio * 0.4, 0.3, 3);
+  const weights = jitteredSplit(rng, bands, variability);
+
+  let prevColor = null;
+  const rows = weights.map((h) => {
+    let color;
+    if (prevColor && rng() < 0.5) color = prevColor;
+    else color = rng() < 0.22 ? bg : pickColor(rng, colors);
+    prevColor = color;
+    return { h, color };
+  });
+  return { rows };
+}
+
+function renderStripesH(data, g, originY) {
+  const rects = [];
+  let y = originY;
+  data.rows.forEach((row) => {
+    const rowH = row.h * g.innerH;
+    rects.push(rect(g.marginX, y, g.innerW, rowH, row.color));
+    y += rowH;
+  });
+  return rects;
+}
+
+// -- mode: stripesV -- vertical warp-stripe field with rare cross-bands ----
+
+function buildStripesV(s) {
+  const { seed, columns, bands, ratio, palette } = s;
+  const { bg, colors } = PALETTES[palette];
+  const accents = PALETTES[palette].accents;
+  const rng = rngFor(seed, 2002);
+  const variability = clamp(3.2 - ratio * 0.4, 0.3, 3);
+  const weights = jitteredSplit(rng, columns, variability);
+
+  let prevColor = null;
+  const cols = weights.map((w) => {
+    let color;
+    if (prevColor && rng() < 0.45) color = prevColor;
+    else color = rng() < 0.2 ? bg : pickColor(rng, colors);
+    prevColor = color;
+    return { w, color };
+  });
+
+  const crossCount = Math.round(clamp(bands / 6, 0, 3));
+  const bandColor = pickColor(rng, accents);
+  const crossbands = [];
+  for (let i = 0; i < crossCount; i++) {
+    crossbands.push({ yFrac: 0.05 + rng() * 0.9, hFrac: clamp(1 / (bands * 1.3), 0.015, 0.09), color: bandColor });
+  }
+  return { cols, crossbands };
+}
+
+function renderStripesV(data, g, originY) {
+  const rects = [];
+  let x = g.marginX;
+  data.cols.forEach((col) => {
+    const w = col.w * g.innerW;
+    rects.push(rect(x, originY, w, g.innerH, col.color));
+    x += w;
+  });
+  data.crossbands.forEach((cb) => {
+    rects.push(rect(g.marginX, originY + cb.yFrac * g.innerH, g.innerW, cb.hFrac * g.innerH, cb.color));
+  });
+  return rects;
+}
+
+// -- mode: plaid -- vertical stripe cycle overlaid with bold cross-bands ---
+
+function buildPlaid(s) {
+  const { seed, columns, bands, ratio, offset, palette } = s;
+  const { bg, colors } = PALETTES[palette];
+  const rng = rngFor(seed, 3003);
+  const cycle = [bg, pickColor(rng, colors), pickColor(rng, colors)];
+  const variability = clamp(2.4 - ratio * 0.3, 0.25, 2.2);
+  const weights = jitteredSplit(rng, columns, variability);
+  const cols = weights.map((w, i) => ({ w, color: cycle[(i + offset) % cycle.length] }));
+
+  const crossCount = Math.max(2, Math.round(bands / 4));
+  const boldColor = pickColor(rng, colors);
+  const crossbands = [];
+  for (let i = 0; i < crossCount; i++) {
+    const yFrac = clamp((i + 0.5) / crossCount + (rng() - 0.5) * 0.06, 0.01, 0.98);
+    crossbands.push({ yFrac, hFrac: clamp(1 / (bands * 0.9), 0.02, 0.07), color: boldColor });
+  }
+  return { cols, crossbands };
+}
+
+// plaid shares its renderer with stripesV -- same "vertical stripes + full-width bands" shape
+const renderPlaid = renderStripesV;
+
+// -- mode: weave -- interlocking banded checker (blocks / bars / line / empty) --
 
 const ROLE_PERSISTENCE = 0.6; // chance a segment repeats the previous segment's role,
                                // producing the long uniform runs seen in woven patterns
 
-// Builds an array of columns, each an array of `bands` segment descriptors,
-// plus a relative width weight per column (narrow "spacer" columns next to
-// wide "block" columns are what gives the reference image its rhythm).
-function buildPattern(s) {
+function buildWeave(s) {
   const { seed, columns, bands, offset, palette } = s;
   const colors = PALETTES[palette].colors;
   const cols = [];
 
   for (let c = 0; c < columns; c++) {
-    const widthRng = rngFor(seed, c, 9973);
-    const widthRoll = widthRng();
+    const widthRoll = rngFor(seed, c, 9973)();
     const width = widthRoll < 0.22 ? 0.4 : widthRoll < 0.32 ? 1.7 : 1;
 
     const segments = [];
@@ -109,13 +225,202 @@ function buildPattern(s) {
       }
       prevRole = role;
 
-      const colorA = colors[Math.floor(rng() * colors.length)];
-      const colorB = colors[Math.floor(rng() * colors.length)];
+      const colorA = pickColor(rng, colors);
+      const colorB = pickColor(rng, colors);
       segments.push({ role, colorA, colorB });
     }
     cols.push({ width, segments });
   }
-  return cols;
+  return { cols, bands };
+}
+
+function renderWeave(data, g, originY) {
+  const segH = g.innerH / data.bands;
+  const ratio = g.ratio;
+  const subRows = 3; // fixed sub-division per segment for a finer, textile-like grain
+
+  const totalWeight = data.cols.reduce((sum, col) => sum + col.width, 0);
+  const unitW = g.innerW / totalWeight;
+
+  const rects = [];
+  let x0 = g.marginX;
+
+  data.cols.forEach((col) => {
+    const colW = col.width * unitW;
+    const colX0 = x0;
+    x0 += colW;
+
+    col.segments.forEach((seg, i) => {
+      const segY0 = originY + i * segH;
+
+      if (seg.role === "blocks") {
+        const subH = segH / subRows;
+        for (let j = 0; j < subRows; j++) {
+          const cellY = segY0 + j * subH;
+          const mark = Math.min(colW, subH) * clamp(1 - (ratio - 1) * 0.1, 0.3, 0.95);
+          const x = colX0 + (colW - mark) / 2;
+          const y = cellY + (subH - mark) / 2;
+          rects.push(rect(x, y, mark, mark, j % 2 === 0 ? seg.colorA : seg.colorB));
+        }
+      } else if (seg.role === "bars") {
+        const subH = segH / subRows;
+        const thickness = subH * clamp(1 - (ratio - 1) * 0.08, 0.25, 0.9);
+        for (let j = 0; j < subRows; j++) {
+          const cellY = segY0 + j * subH;
+          const y = cellY + (subH - thickness) / 2;
+          rects.push(rect(colX0, y, colW, thickness, j % 2 === 0 ? seg.colorA : seg.colorB));
+        }
+      } else if (seg.role === "line") {
+        const lineW = colW * clamp(1 / ratio, 0.08, 0.6);
+        const x = colX0 + (colW - lineW) / 2;
+        rects.push(rect(x, segY0, lineW, segH, seg.colorA));
+      }
+      // 'empty' -> nothing, background shows through
+    });
+  });
+
+  return rects;
+}
+
+// -- mode: ground -- solid field with pinstripes ---------------------------
+
+function buildGround(s) {
+  const { seed, columns, ratio, palette } = s;
+  const colors = PALETTES[palette].colors;
+  const rng = rngFor(seed, 4004);
+  const groundColor = pickColor(rng, colors);
+  let stripeColor = pickColor(rng, colors);
+  if (stripeColor === groundColor) stripeColor = colors[(colors.indexOf(groundColor) + 1) % colors.length];
+  const stripeWFrac = clamp(0.12 / ratio, 0.01, 0.08);
+
+  const positions = [];
+  for (let i = 0; i < columns; i++) {
+    positions.push(clamp((i + 0.5) / columns + (rng() - 0.5) * (0.5 / columns), 0.02, 0.98));
+  }
+  return { groundColor, stripeColor, stripeWFrac, positions };
+}
+
+function renderGround(data, g, originY) {
+  const rects = [rect(g.marginX, originY, g.innerW, g.innerH, data.groundColor)];
+  const w = data.stripeWFrac * g.innerW;
+  data.positions.forEach((p) => {
+    const x = g.marginX + p * g.innerW - w / 2;
+    rects.push(rect(x, originY, w, g.innerH, data.stripeColor));
+  });
+  return rects;
+}
+
+// -- mode: grid -- windowpane lattice with sparsely filled cells -----------
+
+function buildGrid(s) {
+  const { seed, columns, bands, ratio, offset, palette } = s;
+  const { colors, accents } = PALETTES[palette];
+  const lineColor = pickColor(rngFor(seed, 5005), accents);
+  const solidChance = clamp(0.18 - (ratio - 2) * 0.02, 0.05, 0.3);
+  const stripeChance = solidChance + 0.18;
+
+  const cells = [];
+  for (let c = 0; c < columns; c++) {
+    for (let r = 0; r < bands; r++) {
+      const cellRng = rngFor(seed, c, r, offset, 6006);
+      const roll = cellRng();
+      let type = "empty";
+      let color = null;
+      if (roll < solidChance) {
+        type = "solid";
+        color = pickColor(cellRng, accents);
+      } else if (roll < stripeChance) {
+        type = "stripe";
+        color = pickColor(cellRng, colors);
+      }
+      cells.push({ c, r, type, color });
+    }
+  }
+  return { lineColor, cells, columns, bands };
+}
+
+function renderGrid(data, g, originY) {
+  const rects = [];
+  const colW = g.innerW / data.columns;
+  const rowH = g.innerH / data.bands;
+  const lineW = Math.max(1, Math.min(g.innerW, g.innerH) * 0.0018);
+
+  for (let c = 0; c <= data.columns; c++) {
+    rects.push(rect(g.marginX + c * colW - lineW / 2, originY, lineW, g.innerH, data.lineColor));
+  }
+  for (let r = 0; r <= data.bands; r++) {
+    rects.push(rect(g.marginX, originY + r * rowH - lineW / 2, g.innerW, lineW, data.lineColor));
+  }
+
+  data.cells.forEach((cell) => {
+    if (cell.type === "empty") return;
+    const x0 = g.marginX + cell.c * colW;
+    const y0 = originY + cell.r * rowH;
+    if (cell.type === "solid") {
+      const pad = colW * 0.12;
+      rects.push(rect(x0 + pad, y0 + pad, colW - 2 * pad, rowH - 2 * pad, cell.color));
+    } else {
+      const subH = rowH / 3;
+      const pad = colW * 0.12;
+      for (let j = 0; j < 2; j++) {
+        rects.push(rect(x0 + pad, y0 + subH * (j + 0.5) - subH * 0.18, colW - 2 * pad, subH * 0.36, cell.color));
+      }
+    }
+  });
+  return rects;
+}
+
+// -- universal fleck layer -- small "flaw" dots on top of every mode -------
+
+function buildFlecks(s) {
+  const { seed, columns, bands, ratio, palette } = s;
+  const accents = PALETTES[palette].accents;
+  const rng = rngFor(seed, 55555);
+  const density = clamp(0.9 - ratio * 0.08, 0.25, 0.9);
+  const count = Math.round(clamp((columns + bands) / 2, 4, 30) * density * 0.5);
+
+  const flecks = [];
+  for (let i = 0; i < count; i++) {
+    flecks.push({
+      xFrac: rng(),
+      yFrac: rng(),
+      sizeFrac: 0.012 + rng() * 0.02,
+      color: pickColor(rng, accents),
+    });
+  }
+  return flecks;
+}
+
+function renderFlecks(flecks, g, originY) {
+  return flecks.map((f) => {
+    const size = f.sizeFrac * Math.min(g.innerW, g.innerH);
+    return rect(g.marginX + f.xFrac * g.innerW - size / 2, originY + f.yFrac * g.innerH - size / 2, size, size, f.color);
+  });
+}
+
+// -- mode dispatch ----------------------------------------------------------
+
+const MODE_BUILDERS = {
+  stripesH: buildStripesH,
+  stripesV: buildStripesV,
+  plaid: buildPlaid,
+  weave: buildWeave,
+  ground: buildGround,
+  grid: buildGrid,
+};
+
+const MODE_RENDERERS = {
+  stripesH: renderStripesH,
+  stripesV: renderStripesV,
+  plaid: renderPlaid,
+  weave: renderWeave,
+  ground: renderGround,
+  grid: renderGrid,
+};
+
+function buildPattern(s) {
+  const mode = MODES[Math.floor(rngFor(s.seed, 909090)() * MODES.length)];
+  return { mode, data: MODE_BUILDERS[mode](s), flecks: buildFlecks(s) };
 }
 
 // -- SVG rendering ----------------------------------------------------------
@@ -128,87 +433,36 @@ function canvasSize(s) {
   return { w: Math.round((BASE_SIZE * aw) / ah), h: BASE_SIZE };
 }
 
-// Renders one full tile of content (no scroll offset) as an array of SVG
-// element strings, given a vertical origin `originY` for the tile.
-function renderTileRects(s, cols, originY) {
+function computeGeometry(s) {
   const { w, h } = canvasSize(s);
   const marginX = w * s.margin;
   const marginY = h * s.margin;
-  const innerW = w - marginX * 2;
-  const innerH = h - marginY * 2;
-  const segH = innerH / s.bands;
-  const ratio = s.ratio;
-  const subRows = 3; // fixed sub-division per segment for a finer, textile-like grain
-
-  const totalWeight = cols.reduce((sum, col) => sum + col.width, 0);
-  const unitW = innerW / totalWeight;
-
-  const rects = [];
-  let x0 = marginX;
-
-  cols.forEach((col) => {
-    const colW = col.width * unitW;
-    const colX0 = x0;
-    x0 += colW;
-
-    col.segments.forEach((seg, i) => {
-      const segY0 = originY + i * segH;
-      // cull early if this segment's tile is nowhere near the visible area
-      if (segY0 + segH < marginY - innerH || segY0 > marginY + innerH * 2) return;
-
-      if (seg.role === "blocks") {
-        const subH = segH / subRows;
-        for (let j = 0; j < subRows; j++) {
-          const cellY = segY0 + j * subH;
-          const mark = Math.min(colW, subH) * clamp(1 - (ratio - 1) * 0.1, 0.3, 0.95);
-          const x = colX0 + (colW - mark) / 2;
-          const y = cellY + (subH - mark) / 2;
-          const color = j % 2 === 0 ? seg.colorA : seg.colorB;
-          rects.push(`<rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${mark.toFixed(2)}" height="${mark.toFixed(2)}" fill="${color}"/>`);
-        }
-      } else if (seg.role === "bars") {
-        const subH = segH / subRows;
-        const thickness = subH * clamp(1 - (ratio - 1) * 0.08, 0.25, 0.9);
-        for (let j = 0; j < subRows; j++) {
-          const cellY = segY0 + j * subH;
-          const y = cellY + (subH - thickness) / 2;
-          const color = j % 2 === 0 ? seg.colorA : seg.colorB;
-          rects.push(`<rect x="${colX0.toFixed(2)}" y="${y.toFixed(2)}" width="${colW.toFixed(2)}" height="${thickness.toFixed(2)}" fill="${color}"/>`);
-        }
-      } else if (seg.role === "line") {
-        const lineW = colW * clamp(1 / ratio, 0.08, 0.6);
-        const x = colX0 + (colW - lineW) / 2;
-        rects.push(`<rect x="${x.toFixed(2)}" y="${segY0.toFixed(2)}" width="${lineW.toFixed(2)}" height="${segH.toFixed(2)}" fill="${seg.colorA}"/>`);
-      }
-      // 'empty' -> nothing, background shows through
-    });
-  });
-
-  return rects;
+  return { w, h, marginX, marginY, innerW: w - marginX * 2, innerH: h - marginY * 2, ratio: s.ratio };
 }
 
-function renderSVG(s, cols, scrollFrac) {
-  const { w, h } = canvasSize(s);
-  const marginY = h * s.margin;
-  const innerH = h - marginY * 2;
+function renderSVG(s, pattern, scrollFrac) {
+  const g = computeGeometry(s);
   const bg = PALETTES[s.palette].bg;
-
-  const scrollY = (scrollFrac || 0) * innerH;
+  const scrollY = (scrollFrac || 0) * g.innerH;
+  const renderMode = MODE_RENDERERS[pattern.mode];
 
   // Three vertically-tiled copies so the scrolled clip window is always full.
   const rects = [
-    ...renderTileRects(s, cols, marginY - innerH),
-    ...renderTileRects(s, cols, marginY),
-    ...renderTileRects(s, cols, marginY + innerH),
+    ...renderMode(pattern.data, g, g.marginY - g.innerH),
+    ...renderMode(pattern.data, g, g.marginY),
+    ...renderMode(pattern.data, g, g.marginY + g.innerH),
+    ...renderFlecks(pattern.flecks, g, g.marginY - g.innerH),
+    ...renderFlecks(pattern.flecks, g, g.marginY),
+    ...renderFlecks(pattern.flecks, g, g.marginY + g.innerH),
   ];
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${g.w}" height="${g.h}" viewBox="0 0 ${g.w} ${g.h}">
   <defs>
     <clipPath id="inner-clip">
-      <rect x="0" y="${marginY.toFixed(2)}" width="${w}" height="${innerH.toFixed(2)}"/>
+      <rect x="0" y="${g.marginY.toFixed(2)}" width="${g.w}" height="${g.innerH.toFixed(2)}"/>
     </clipPath>
   </defs>
-  <rect x="0" y="0" width="${w}" height="${h}" fill="${bg}"/>
+  <rect x="0" y="0" width="${g.w}" height="${g.h}" fill="${bg}"/>
   <g clip-path="url(#inner-clip)" transform="translate(0, ${scrollY.toFixed(2)})">
     ${rects.join("\n    ")}
   </g>
@@ -360,7 +614,22 @@ function svgToImage(svgString) {
   });
 }
 
+function setRecordLabel(text, key) {
+  els.recordBtn.textContent = "";
+  const label = document.createElement("span");
+  label.textContent = text + " ";
+  els.recordBtn.appendChild(label);
+  const kbd = document.createElement("kbd");
+  kbd.textContent = key;
+  els.recordBtn.appendChild(kbd);
+}
+
 async function startRecording() {
+  if (typeof MediaRecorder === "undefined" || !els.captureCanvas.captureStream) {
+    alert("Recording isn't supported in this browser/context.");
+    return;
+  }
+
   const { w, h } = canvasSize(state);
   const canvas = els.captureCanvas;
   canvas.width = w;
@@ -392,13 +661,7 @@ async function startRecording() {
   };
 
   recording = true;
-  els.recordBtn.textContent = "";
-  const label = document.createElement("span");
-  label.textContent = "Stop ";
-  els.recordBtn.appendChild(label);
-  const kbd = document.createElement("kbd");
-  kbd.textContent = "L";
-  els.recordBtn.appendChild(kbd);
+  setRecordLabel("Stop", "L");
 
   recorder.start();
 
@@ -430,13 +693,7 @@ function stopRecording() {
   if (!recording) return;
   recording = false;
   if (recorder && recorder.state !== "inactive") recorder.stop();
-  els.recordBtn.textContent = "";
-  const label = document.createElement("span");
-  label.textContent = "Record ";
-  els.recordBtn.appendChild(label);
-  const kbd = document.createElement("kbd");
-  kbd.textContent = "L";
-  els.recordBtn.appendChild(kbd);
+  setRecordLabel("Record", "L");
 }
 
 // -- event bindings -----------------------------------------------------
